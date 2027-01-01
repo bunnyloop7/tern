@@ -34,8 +34,14 @@ const TAP_GAP_FRAMES: u32 = 12;
 
 /// A phased gesture: `Began` (`zero`), `steps` × `step`, `Ended` (`zero`),
 /// one frame apart, made into events by `event`.
-fn phased(steps: u32, zero: f64, step: f64, event: impl Fn(f64, ScrollPhase) -> Event) -> Script {
+fn phased(
+	steps: u32,
+	zero: f64,
+	step: impl FnOnce(f64) -> f64,
+	event: impl Fn(f64, ScrollPhase) -> Event,
+) -> Script {
 	let steps = steps.clamp(1, MAX_GESTURE_STEPS);
+	let step = step(f64::from(steps));
 	let mut script = Vec::with_capacity(steps as usize + 2);
 	script.push((0, event(zero, ScrollPhase::Began)));
 	script.extend((0..steps).map(|_| (1, event(step, ScrollPhase::Changed))));
@@ -46,17 +52,23 @@ fn phased(steps: u32, zero: f64, step: f64, event: impl Fn(f64, ScrollPhase) -> 
 /// A trackpad pinch at `pos` zooming by `scale` in total over `steps`
 /// `Changed` magnifications (the scenario's `pinch`).
 pub fn pinch(pos: Vec2, scale: f64, steps: u32) -> Script {
-	let steps = steps.clamp(1, MAX_GESTURE_STEPS);
-	let step = scale.powf(1.0 / f64::from(steps)) - 1.0;
-	phased(steps, 0.0, step, |delta, phase| Event::Magnify { pos, delta, phase })
+	phased(
+		steps,
+		0.0,
+		|steps| scale.powf(1.0 / steps) - 1.0,
+		|delta, phase| Event::Magnify { pos, delta, phase },
+	)
 }
 
 /// A trackpad rotation about `pos` by `degrees` (positive clockwise) in
 /// total over `steps` `Changed` events (the scenario's `rotate`).
 pub fn rotate(pos: Vec2, degrees: f64, steps: u32) -> Script {
-	let steps = steps.clamp(1, MAX_GESTURE_STEPS);
-	let step = degrees / f64::from(steps);
-	phased(steps, 0.0, step, |degrees, phase| Event::Rotate { pos, degrees, phase })
+	phased(
+		steps,
+		0.0,
+		|steps| degrees / steps,
+		|degrees, phase| Event::Rotate { pos, degrees, phase },
+	)
 }
 
 /// An interactive navigation swipe at `pos` (the scenario's `swipe`).
@@ -718,7 +730,7 @@ mod tests {
 
 	#[test]
 	fn synth_clamps_excessive_steps_and_taps_while_preserving_totals() {
-		let pinch_script = pinch(Vec2::ZERO, 2.0, u32::MAX);
+		let pinch_script = pinch(Vec2::ZERO, 2.0, MAX_GESTURE_STEPS + 1);
 		assert_eq!(pinch_script.len(), MAX_GESTURE_STEPS as usize + 2);
 		let total_scale: f64 = pinch_script
 			.iter()
@@ -729,7 +741,7 @@ mod tests {
 			.product();
 		assert!((total_scale - 2.0).abs() < 1e-6, "{total_scale}");
 
-		let rotate_script = rotate(Vec2::ZERO, 90.0, u32::MAX);
+		let rotate_script = rotate(Vec2::ZERO, 90.0, MAX_GESTURE_STEPS + 1);
 		assert_eq!(rotate_script.len(), MAX_GESTURE_STEPS as usize + 2);
 		let total_degrees: f64 = rotate_script
 			.iter()
@@ -746,14 +758,14 @@ mod tests {
 			.unwrap();
 		let target = Vec2::new(40.0, 60.0);
 		let moves = touches
-			.run(1, TouchAction::Move { to: target, steps: u32::MAX })
+			.run(1, TouchAction::Move { to: target, steps: MAX_GESTURE_STEPS + 1 })
 			.unwrap();
 		assert_eq!(moves.len(), MAX_GESTURE_STEPS as usize);
 		assert!(matches!(moves.last(), Some((1, Event::PointerMove { pos, .. })) if *pos == target));
 		touches.run(1, TouchAction::Up(target)).unwrap();
 
 		let taps = touches
-			.run(1, TouchAction::Tap { at: Vec2::new(5.0, 6.0), taps: u32::MAX })
+			.run(1, TouchAction::Tap { at: Vec2::new(5.0, 6.0), taps: MAX_TAPS + 1 })
 			.unwrap();
 		assert_eq!(taps.len(), MAX_TAPS as usize * 2);
 		assert!(matches!(
